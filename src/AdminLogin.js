@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 
-const API_BASE_URL = "http://localhost:5000";
+const API_BASE_URL = "https://client-backend-luuu.onrender.com";
 
 export default function AdminLogin() {
   const [email, setEmail] = useState("");
@@ -24,12 +24,13 @@ export default function AdminLogin() {
       const data = await res.json();
       const { token } = data;
 
-      // Decode token to ensure user is admin
+      // Decode and validate admin access
       const payload = JSON.parse(atob(token.split(".")[1]));
       if (!payload.isAdmin) {
         throw new Error("You are not authorized to access the admin dashboard.");
       }
 
+      // Save token & redirect
       localStorage.setItem("token", token);
       window.location.href = "/dashboard";
     } catch (err) {

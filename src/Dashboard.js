@@ -22,15 +22,21 @@ import {
   MapPin,
   RefreshCw,
   UserCheck,
+  DollarSign,
+  Clock,
+  CheckCircle,
+  XCircle,
 } from "lucide-react";
 
-const API_BASE_URL = "http://localhost:5000";
+const API_BASE_URL = "https://client-backend-luuu.onrender.com";
 
 const Dashboard = () => {
   const [currentPage, setCurrentPage] = useState("analytics");
   const [analyticsData, setAnalyticsData] = useState(null);
   const [clients, setClients] = useState([]);
   const [users, setUsers] = useState([]);
+  const [userExpenses, setUserExpenses] = useState({}); // NEW
+  const [userClockIns, setUserClockIns] = useState({}); // NEW
   const [locationLogs, setLocationLogs] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
   const [syncStatus, setSyncStatus] = useState(null);
@@ -60,8 +66,18 @@ const Dashboard = () => {
   // ===== Data fetching =====
   useEffect(() => {
     fetchData();
-    // include selectedUser so logs load when we switch to a user
   }, [currentPage, selectedUser]);
+  // Auto-refresh users every 60 seconds to update clock-in status
+useEffect(() => {
+  const interval = setInterval(() => {
+    if (currentPage === "users") {
+      fetchUsers();   // refresh only when on Users page
+    }
+  }, 60000); // 1 minute
+
+  return () => clearInterval(interval);
+}, [currentPage]);
+
 
   const fetchData = async () => {
     setLoading(true);
@@ -74,6 +90,7 @@ const Dashboard = () => {
         await fetchClients();
       } else if (currentPage === "users") {
         await fetchUsers();
+        await fetchAllUserExpenses(); // NEW
       } else if (currentPage === "userLogs") {
         await fetchUserLogs();
       }
@@ -84,6 +101,31 @@ const Dashboard = () => {
 
     setLoading(false);
   };
+
+  // NEW: Fetch expenses for all users
+  const fetchAllUserExpenses = async () => {
+  try {
+    console.log("Fetching expenses…");
+
+    const response = await fetch(`${API_BASE_URL}/admin/expenses/summary`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    const data = await response.json();
+    console.log("Expenses API Response:", data);
+
+    const map = {};
+    (data.summary || []).forEach((row) => {
+      map[row.id] = Number(row.total_expense) || 0;
+    });
+
+    console.log("Mapped Expenses:", map);
+    setUserExpenses(map);
+  } catch (err) {
+    console.error("Failed to fetch expenses:", err);
+  }
+};
+
 
   const fetchAnalytics = async () => {
     try {
@@ -152,20 +194,45 @@ const Dashboard = () => {
   };
 
   const fetchUsers = async () => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/admin/users?limit=1000`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+  try {
+    const response = await fetch(`${API_BASE_URL}/admin/users?limit=1000`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
 
-      if (!response.ok) throw new Error("Failed to fetch users");
+    if (!response.ok) throw new Error("Failed to fetch users");
 
-      const data = await response.json();
-      setUsers(data.users || []);
-    } catch (err) {
-      console.error("Users error:", err);
-      setError("Failed to load users. Make sure you have a valid token.");
+    const data = await response.json();
+    const fetchedUsers = data.users || [];
+    setUsers(fetchedUsers);
+
+    // Fetch clock-in (active) status for each user
+    const clockStatusMap = {};
+
+    for (const user of fetchedUsers) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/admin/clock-status/${user.id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        if (res.ok) {
+          const result = await res.json();
+          clockStatusMap[user.id] = {
+            clocked_in: result.clocked_in,   // true/false
+            last_seen: result.last_seen      // timestamp or null
+          };
+        }
+      } catch (err) {
+        console.error(`Clock-status fetch failed → User: ${user.id}`);
+      }
     }
-  };
+
+    setUserClockIns(clockStatusMap);
+  } catch (err) {
+    console.error("Users error:", err);
+    setError("Failed to load users. Make sure you have a valid token.");
+  }
+};
+
 
   const fetchSyncStatus = async () => {
     try {
@@ -625,27 +692,30 @@ const Dashboard = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
           <div className="bg-blue-50 rounded-lg p-4">
             <p className="text-sm text-gray-600">Total Users</p>
             <p className="text-2xl font-bold text-blue-600">{users.length}</p>
           </div>
           <div className="bg-green-50 rounded-lg p-4">
-            <p className="text-sm text-gray-600">With Pincode</p>
+            <p className="text-sm text-gray-600">Clocked In Today</p>
             <p className="text-2xl font-bold text-green-600">
-              {users.filter((u) => u.pincode).length}
+              {Object.values(userClockIns).filter((c) => c !== null).length}
             </p>
           </div>
           <div className="bg-purple-50 rounded-lg p-4">
-            <p className="text-sm text-gray-600">Departments</p>
+            <p className="text-sm text-gray-600">With Pincode</p>
             <p className="text-2xl font-bold text-purple-600">
-              {
-                new Set(
-                  users
-                    .filter((u) => u.department)
-                    .map((u) => u.department)
-                ).size
-              }
+              {users.filter((u) => u.pincode).length}
+            </p>
+          </div>
+          <div className="bg-orange-50 rounded-lg p-4">
+            <p className="text-sm text-gray-600">Total Expenses</p>
+            <p className="text-2xl font-bold text-orange-600">
+              ₹
+              {Object.values(userExpenses)
+                .reduce((sum, val) => sum + (val || 0), 0)
+                .toLocaleString()}
             </p>
           </div>
         </div>
@@ -661,13 +731,13 @@ const Dashboard = () => {
                   Email
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Department
+                  Clock Status
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                  Total Expenses
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                   Pincode
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Created
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                   Actions
@@ -710,25 +780,39 @@ const Dashboard = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <div className="text-sm text-gray-900">
-                        {user.department || "-"}
-                      </div>
+                      {userClockIns[user.id] && userClockIns[user.id].last_seen ? (
+  <div className="flex items-center text-green-600">
+    <CheckCircle className="w-4 h-4 mr-1" />
+    <span className="text-sm">
+      {new Date(userClockIns[user.id].last_seen).toLocaleTimeString()}
+    </span>
+  </div>
+) : (
+  <div className="flex items-center text-gray-400">
+    <XCircle className="w-4 h-4 mr-1" />
+    <span className="text-sm">Not clocked in</span>
+  </div>
+)}
                     </td>
-                    <td className="px-6 py-4">
+
+                    <td className="px-6 py-4 whitespace-nowrap">
+  <div className="text-sm font-semibold text-gray-900">
+    ₹ {userExpenses[user.id] ? userExpenses[user.id].toLocaleString() : 0}
+  </div>
+</td>
+
+
+                    <td className="px-6 py-4 whitespace-nowrap">
                       {user.pincode ? (
                         <span className="inline-flex items-center text-sm">
                           <MapPin className="w-3 h-3 mr-1 text-green-500" />
                           {user.pincode}
                         </span>
                       ) : (
-                        <span className="text-sm text-gray-400">
-                          No pincode
-                        </span>
+                        <span className="text-sm text-gray-400">No pincode</span>
                       )}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                      {new Date(user.created_at).toLocaleDateString()}
-                    </td>
+
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       <button
                         onClick={() => handleViewUserLogs(user)}
@@ -802,9 +886,8 @@ const Dashboard = () => {
                     Accuracy
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                   Battery
+                    Battery
                   </th>
-
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                     Notes
                   </th>
@@ -830,11 +913,8 @@ const Dashboard = () => {
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-900">
                       {log.battery != null ? `${log.battery}%` : "-"}
-                  </td>
-
-                    <td className="px-6 py-4 text-sm text-gray-900">
-                      {log.notes || "-"}
                     </td>
+                    <td className="px-6 py-4 text-sm text-gray-900">{log.notes || "-"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -845,13 +925,11 @@ const Dashboard = () => {
     </div>
   );
 
-  // ===== MAIN RENDER =====
   return (
     <div className="min-h-screen bg-gray-100">
       <nav className="bg-white shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-16">
-            {/* LEFT: logo + tabs */}
             <div className="flex">
               <div className="flex-shrink-0 flex items-center">
                 <Activity className="w-8 h-8 text-blue-500" />
@@ -896,7 +974,6 @@ const Dashboard = () => {
               </div>
             </div>
 
-            {/* RIGHT: logout */}
             <div className="flex items-center">
               <button
                 onClick={() => {
